@@ -6,6 +6,7 @@ export const StatusOrder = [
   { value: "Receive", label: "รับออเดอร์แล้ว" },
   { value: "Outofstock", label: "สินค้าหมด" },
   { value: "Inprogress", label: "กำลังดำเนินการ" },
+  { value: "Cancel", label: "ยกเลิกคำสั่งซื้อ" },
 ];
 export const Role = [
   { value: "User", label: "User" },
@@ -13,3 +14,10 @@ export const Role = [
   { value: "StockManage", label: "StockManage" },
   { value: "Product", label: "Product" },
 ];
+export const CheckRole = {
+  User: "User",
+  Admin: "Admin",
+  StockManage: "StockMange",
+  Product: "Product",
+  HumanResource: "HumanReource",
+};

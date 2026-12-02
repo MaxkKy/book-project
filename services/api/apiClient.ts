@@ -8,6 +8,10 @@ export const apiClinet = axios.create({
 apiClinet.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiErrorResponse>) => {
+    if(error.response?.status === 401 && window.location.pathname !== "/login"){
+      window.location.replace("/login")
+      return Promise.reject(error)
+    }
     // Transform to AppError
     if (error.response?.data) {
       return Promise.reject(AppError.fromResponse(error.response.data,error.response.status));

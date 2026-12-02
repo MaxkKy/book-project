@@ -4,10 +4,12 @@ import cookieparser from "cookie-parser";
 import jwt from "jsonwebtoken";
 import * as argon2 from "argon2";
 import { Prisma, Role } from "@/generated/prisma/client";
-import { upload } from "@/middleware/UploadImage/upload";
+import { upload } from "@/middleware/upload/upload";
 import { AppError } from "@/lib/error/AppError";
-import handleError from "@/middleware/HandleError/handleError";
-import { handleAuth } from "@/middleware/HandleAuth/handleAuth";
+import handleError from "@/middleware/error/handleError";
+import { handleAuth } from "@/middleware/auth/handleAuth";
+import z from "zod";
+import { UserWhereInput } from "@/generated/prisma/models";
 const app = express();
 const cors = require("cors");
 require("dotenv").config();
@@ -93,23 +95,13 @@ app.get(
       const search = req.query.search as string;
       const sort = req.query.sort === "desc" ? "desc" : "asc";
       const role = req.query.role as Role;
-      let whereCondition;
-      if (role) {
-        whereCondition = {
-          role,
-          OR: [
-            { username: { contains: search } },
-            { lastname: { contains: search } },
-          ],
-        };
-      } else {
-        whereCondition = {
-          OR: [
-            { username: { contains: search } },
-            { lastname: { contains: search } },
-          ],
-        };
-      }
+      const word = search.split(/\s+/).filter(Boolean);
+      const whereCondition: UserWhereInput = {
+        ...(role && { role }),
+        AND: word.map((w) => ({
+          OR: [{ username: { contains: w } }, { lastname: { contains: w } }],
+        })),
+      };
       const user = await prisma.user.findMany({
         where: whereCondition,
         orderBy: {
@@ -176,8 +168,8 @@ app.get(
           name: true,
           price: true,
           status: true,
-          category: { select: { name: true } },
           stock: true,
+          books: { select: { id: true, name: true } },
         },
       });
       return res.json(book);
@@ -241,6 +233,21 @@ app.delete(
     }
   },
 );
+app.delete(
+  "/user/:id",
+  handleAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const user = await prisma.user.delete({
+        where: { id: Number(id) },
+      });
+      return res.json({ message: "Delete Success", user });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 // app.post("/book", upload.single('image') ,async (req: Request, res: Response) => {
 app.post(
   "/book",
@@ -248,12 +255,21 @@ app.post(
   upload.single("image"),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { name, price, stock, status, typeId } = req.body;
-      console.log(req.body);
-      if (!name || !price || !typeId) {
+      const { name, price, stock, status } = req.body;
+      const typeId: number[] = [req.body.typeId]
+        .flat()
+        .filter(Boolean)
+        .map(Number);
+      if (!name || !price) {
         return res.status(400).json({
           message:
             "กรุณากรอกข้อมูล ชื่อหนังสือ, ราคา และประเภทหนังสือ ให้ครบถ้วน",
+          statusCode: 400,
+        });
+      }
+      if (!typeId.length) {
+        return res.status(400).json({
+          message: "กรุณาเลือกประเภทหนังสืออย่างน้อย 1 ประเภท",
           statusCode: 400,
         });
       }
@@ -265,7 +281,9 @@ app.post(
           image: imagePath,
           status,
           stock: Number(stock),
-          typeId: Number(typeId),
+          books: {
+            connect: typeId.map((id) => ({ id })),
+          },
         },
       });
       return res.status(201).json({ message: "Post Success" });
@@ -297,6 +315,43 @@ app.get(
                   price: true,
                   image: true,
                   status: true,
+                },
+              },
+            },
+          },
+        },
+      });
+      return res.json(order);
+    } catch (err) {
+      console.log(err);
+      next(err);
+    }
+  },
+);
+app.get(
+  "/history",
+  handleAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.user;
+      const order = await prisma.order.findMany({
+        where: { userId: Number(id), deleteAt: null },
+        select: {
+          id: true,
+          status: true,
+          user: { select: { username: true } },
+          updatedAt: true,
+          order: {
+            select: {
+              quantity: true,
+              book: {
+                select: {
+                  id: true,
+                  image: true,
+                  name: true,
+                  price: true,
+                  status: true,
+                  books: { select: { id: true, name: true } },
                 },
               },
             },
@@ -386,6 +441,70 @@ app.patch(
     }
   },
 );
+app.delete(
+  "/orders/:id",
+  handleAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      await prisma.order.delete({ where: { id: Number(id) } });
+      return res.json({ ok: true });
+    } catch (err) {
+      console.log(err);
+      next(err);
+    }
+  },
+);
+app.delete(
+  "/order/:id",
+  handleAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const orderId = req.params.id;
+      const { id } = req.user;
+      const order = await prisma.order.update({
+        where: { id: Number(orderId), userId: Number(id) },
+        data: {
+          deleteAt: new Date(),
+          status: "Cancel",
+        },
+      });
+      return res.json({ message: "update Success", order });
+    } catch (err) {
+      console.log(err);
+      next(err);
+    }
+  },
+);
+app.get("/api/user/role", async (req, res) => {
+  try {
+    const token = req.cookies.token;
+    if (!token) {
+      return res.status(401).json({
+        authenticated: false,
+      });
+    }
+    const authSchema = z.object({ id: z.number() });
+    const checkToken = authSchema.parse(jwt.verify(token, secret));
+    const user = await prisma.user.findUnique({
+      where: { id: Number(checkToken.id) },
+      select: { id: true, gmail: true, role: true },
+    });
+    if (!user) {
+      return res.status(401).json({ authenticated: false });
+    }
+    return res.json({ authenticated: true, role: user.role, user });
+  } catch (err: any) {
+    if (err.name === "TokenExpiredError" || err.name === "JsonWebTokenError") {
+      return res.status(401).json({ authenticated: false });
+    }
+    return res.status(500).json({
+      message: "Server not Found",
+      code: "SERVER_ERROR",
+      statusCode: 500,
+    });
+  }
+});
 app.post("/logout", async (req: Request, res: Response, next: NextFunction) => {
   try {
     res.clearCookie("token", {

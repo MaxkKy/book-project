@@ -23,21 +23,20 @@ model User {
 }
 
 model Category {
-  id   Int    @id @default(autoincrement())
-  name String @unique
-  books Book[]
+  id     Int    @id @default(autoincrement())
+  name   String @unique
+  book   Book[]
 }
 
 model Book {
   id        Int         @id @default(autoincrement())
   name      String
   image     String?
-  price     Decimal @db.Decimal(10,2)
+  price     Decimal     @db.Decimal(10, 2)
   stock     Int         @default(0)
-  status    statusBook  
-  typeId    Int
-  category  Category    @relation(fields: [typeId], references: [id])
+  status    statusBook
   OrderItem OrderItem[]
+  books     Category[]
 }
 
 model Order {
@@ -46,8 +45,9 @@ model Order {
   user      User        @relation(fields: [userId], references: [id])
   status    statusOrder @default(Inprogress)
   updatedAt DateTime    @updatedAt
+  deleteAt  DateTime?
   createdAt DateTime    @default(now())
-  order     OrderItem[] 
+  order     OrderItem[]
 }
 
 model OrderItem {
@@ -70,10 +70,12 @@ enum Role {
   Admin
   StockManage
   Product
+  HumanResource
 }
 
 enum statusOrder {
   Receive
   Outofstock
   Inprogress
+  Cancel
 }
